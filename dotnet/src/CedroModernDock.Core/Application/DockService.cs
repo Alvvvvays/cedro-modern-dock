@@ -70,11 +70,12 @@ public class DockService
         SaveItemChanges();
     }
 
-    public void SetDockPosition(double positionX, double positionY)
+    public void SetDockPosition(double positionX, double positionY, DockMonitorPosition? monitorPosition = null)
     {
         _dock.SetDockPosition(
             DockPositioningService.SnapToPixel(positionX),
             DockPositioningService.SnapToPixel(positionY));
+        _dock.MonitorPosition = monitorPosition;
         SaveChanges();
     }
 

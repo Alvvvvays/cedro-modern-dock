@@ -7,12 +7,22 @@
 
 <img width="800" alt="Cedro Modern Dock demo" src="docs/assets/demo.gif" />
 
+## Dock behavior in this fork
 
+- Enable **Settings → General → Keep the dock on top of other windows** to keep the Dock above ordinary application windows.
+- Vertical window previews open to the right when there is room and use the left side near the right screen edge.
+- A freely positioned Dock remembers its monitor and offset. If that monitor is unavailable, it opens within the primary work area and can return when the monitor is reconnected.
+
+Build this fork from the repository root with the .NET 9 SDK:
+
+```powershell
+dotnet publish dotnet/src/CedroModernDock/CedroModernDock.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```
 
 > Follow @TeiuAlligator on X to stay tuned for new features and updates!
 
 
-> ## How To Install
+> ## Upstream installer
 > 1. Go to [Releases](https://github.com/arthurdeka/cedro-modern-dock/releases):
 > 2. Download the latest `CedroModernDock-1.3.0-x64.msi` file
 > 3. Execute and install

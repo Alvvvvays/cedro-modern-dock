@@ -75,6 +75,14 @@ public class DockAppearanceService
 
     public bool GetShowUnpinnedRunningApps() => GetDock().ShowUnpinnedRunningApps;
 
+    public bool GetAlwaysOnTop() => GetDock().AlwaysOnTop;
+
+    public void SetAlwaysOnTop(bool value)
+    {
+        GetDock().AlwaysOnTop = value;
+        _dockService.SaveChanges();
+    }
+
     public void SetShowUnpinnedRunningApps(bool value)
     {
         GetDock().ShowUnpinnedRunningApps = value;

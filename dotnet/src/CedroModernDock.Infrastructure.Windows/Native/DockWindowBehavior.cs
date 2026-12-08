@@ -8,10 +8,8 @@ using System.Text;
 /// <list type="bullet">
 /// <item><b>WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW</b> — the dock never steals focus
 /// and never appears in the taskbar or Alt-Tab cycle.</item>
-/// <item><b>Desktop attachment</b> — the dock becomes an owned window of the
-/// desktop (the WorkerW hosting the desktop icons), so it sticks to the
-/// desktop: Win+D "Show Desktop" keeps it visible, maximized/normal windows
-/// cover it, and it is never part of the minimize-all cycle.</item>
+/// <item><b>Window layer</b> — the dock either lives on the desktop icons
+/// window or floats above ordinary windows as an independent topmost popup.</item>
 /// <item><b>Subclass</b> — defense in depth: intercepts minimize commands
 /// (SC_MINIMIZE, SIZE_MINIMIZED) in case a shell path minimizes it anyway.</item>
 /// </list>
@@ -22,6 +20,11 @@ public sealed class DockWindowBehavior : IDisposable
     private readonly Action<string>? _onStatus;
     private SubclassProc? _subclassProc; // kept alive to prevent GC of the native callback
     private bool _subclassed;
+    private bool? _alwaysOnTop;
+    private bool _changingLayer;
+
+    public IntPtr DesktopParent { get; private set; }
+    public event EventHandler? InteractiveMoveCompleted;
 
     public DockWindowBehavior(IntPtr hwnd, Action<string>? onStatus = null)
     {
@@ -29,7 +32,7 @@ public sealed class DockWindowBehavior : IDisposable
         _onStatus = onStatus;
     }
 
-    public void Apply()
+    public void Apply(bool alwaysOnTop = false)
     {
         if (_hwnd == IntPtr.Zero)
         {
@@ -38,7 +41,8 @@ public sealed class DockWindowBehavior : IDisposable
         }
 
         ApplyExtendedStyles();
-        AttachToDesktop();
+        SetAlwaysOnTop(alwaysOnTop);
+        if (_subclassed) return;
 
         // Store the delegate in a field so it is not garbage-collected while
         // the native subclass is active (would cause a crash on next message).
@@ -60,22 +64,58 @@ public sealed class DockWindowBehavior : IDisposable
     }
 
     /// <summary>
-    /// Parents the dock to the desktop icons window. The dock stays a popup
-    /// window (screen coordinates and layered transparency are preserved), but
-    /// being owned by the desktop it survives "Show Desktop" and sits behind
-    /// every normal window — exactly like the desktop icons.
+    /// Changes the native layer without taking focus or moving the dock. A
+    /// desktop parent's client origin can be on a negative-coordinate monitor.
     /// </summary>
-    private void AttachToDesktop()
+    public void SetAlwaysOnTop(bool enabled)
     {
-        IntPtr desktop = FindDesktopWindow();
-        if (desktop == IntPtr.Zero)
+        if (_hwnd == IntPtr.Zero || _changingLayer || _alwaysOnTop == enabled) return;
+
+        IntPtr desktop = enabled ? IntPtr.Zero : FindDesktopWindow();
+        if (!enabled && desktop == IntPtr.Zero)
         {
-            _onStatus?.Invoke("AttachToDesktop: desktop window not found");
+            _onStatus?.Invoke("Could not find the desktop icons window");
             return;
         }
 
-        User32.SetParent(_hwnd, desktop);
-        _onStatus?.Invoke($"Attached to desktop 0x{desktop:X}");
+        IntPtr shell = User32.GetDesktopWindow();
+        IntPtr expectedParent = enabled ? shell : desktop;
+        IntPtr oldParent = User32.GetAncestor(_hwnd, Win32Constants.GA_PARENT);
+        if (!User32.GetWindowRect(_hwnd, out var rect)) return;
+        var origin = new POINT { X = rect.Left, Y = rect.Top };
+        if (!enabled && !User32.ScreenToClient(desktop, ref origin)) return;
+
+        const uint flags = Win32Constants.SWP_NOSIZE | Win32Constants.SWP_NOACTIVATE;
+        _changingLayer = true;
+        try
+        {
+            if (oldParent != expectedParent)
+            {
+                // Demote the standalone popup before putting it back among the desktop children.
+                if (_alwaysOnTop == true && !User32.SetWindowPos(_hwnd, Win32Constants.HWND_NOTOPMOST,
+                        0, 0, 0, 0, flags | Win32Constants.SWP_NOMOVE)) return;
+                User32.SetParent(_hwnd, desktop);
+                if (User32.GetAncestor(_hwnd, Win32Constants.GA_PARENT) != expectedParent)
+                {
+                    if (_alwaysOnTop == true)
+                        User32.SetWindowPos(_hwnd, Win32Constants.HWND_TOPMOST, 0, 0, 0, 0,
+                            flags | Win32Constants.SWP_NOMOVE);
+                    _onStatus?.Invoke("Could not change the dock window parent");
+                    return;
+                }
+            }
+
+            DesktopParent = desktop;
+            if (User32.SetWindowPos(_hwnd, enabled ? Win32Constants.HWND_TOPMOST : IntPtr.Zero,
+                    origin.X, origin.Y, 0, 0, flags))
+                _alwaysOnTop = enabled;
+            else
+            {
+                _alwaysOnTop = null;
+                _onStatus?.Invoke("Could not restore the dock position on its new layer");
+            }
+        }
+        finally { _changingLayer = false; }
     }
 
     /// <summary>
@@ -119,6 +159,9 @@ public sealed class DockWindowBehavior : IDisposable
         IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam,
         UIntPtr uIdSubclass, IntPtr dwRefData)
     {
+        if (uMsg == Win32Constants.WM_EXITSIZEMOVE)
+            InteractiveMoveCompleted?.Invoke(this, EventArgs.Empty);
+
         // 1. Block explicit minimize (SC_MINIMIZE) — covers normal "Minimize"
         //    clicks and Win+D "Show Desktop" (which sends SC_MINIMIZE).
         if (uMsg == Win32Constants.WM_SYSCOMMAND)
@@ -135,7 +178,7 @@ public sealed class DockWindowBehavior : IDisposable
         //    WM_SIZE with SIZE_MINIMIZED, undo it so the dock stays on the desktop.
         if (uMsg == Win32Constants.WM_SIZE && wParam.ToInt32() == Win32Constants.SIZE_MINIMIZED)
         {
-            User32.ShowWindow(_hwnd, Win32Constants.SW_RESTORE);
+            User32.ShowWindow(_hwnd, Win32Constants.SW_SHOWNOACTIVATE);
             _onStatus?.Invoke("Restored from SIZE_MINIMIZED (Win+D defense)");
         }
 

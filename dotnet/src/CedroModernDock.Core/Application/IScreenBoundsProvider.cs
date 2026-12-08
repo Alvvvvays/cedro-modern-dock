@@ -16,4 +16,11 @@ public readonly record struct ScreenBounds(double MinX, double MinY, double Widt
 {
     public double MaxX => MinX + Width;
     public double MaxY => MinY + Height;
+
+    public bool Contains(double x, double y) => x >= MinX && x < MaxX && y >= MinY && y < MaxY;
 }
+
+public readonly record struct DockScreen(string Id, ScreenBounds WorkArea, double Scale, bool IsPrimary);
+
+/// <summary>Dock bar offset from a monitor's work area in device-independent pixels.</summary>
+public sealed record DockMonitorPosition(string Id, double OffsetX, double OffsetY);

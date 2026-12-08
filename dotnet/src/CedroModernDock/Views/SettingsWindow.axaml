@@ -731,6 +731,11 @@
                             </Grid>
                             <Border Height="1" Background="{DynamicResource CedroCardBorder}"/>
                             <Grid ColumnDefinitions="*,Auto" Margin="18,14">
+                                <TextBlock Classes="cardTitle" Text="{Binding AlwaysOnTopText}" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AlwaysOnTop}" AutomationProperties.Name="{Binding AlwaysOnTopText}"/>
+                            </Grid>
+                            <Border Height="1" Background="{DynamicResource CedroCardBorder}"/>
+                            <Grid ColumnDefinitions="*,Auto" Margin="18,14">
                                 <StackPanel Spacing="3">
                                     <TextBlock Classes="cardTitle" Text="{Binding ShowUnpinnedRunningAppsText}"/>
                                     <TextBlock Classes="helper" Text="{Binding ShowUnpinnedHelper}"/>

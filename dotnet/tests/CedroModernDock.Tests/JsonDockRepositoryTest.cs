@@ -9,6 +9,22 @@ using CedroModernDock.Infrastructure.Windows.Persistence;
 public class JsonDockRepositoryTest
 {
     [Fact]
+    public void AlwaysOnTopDefaultsOffAndRoundTripsThroughSettings()
+    {
+        string path = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(path, "{}");
+        var repository = new JsonDockRepository(path);
+        var appearance = new DockAppearanceService(new DockService(repository));
+
+        Assert.False(appearance.GetAlwaysOnTop());
+        appearance.SetAlwaysOnTop(true);
+        Assert.True(repository.Load().AlwaysOnTop);
+        appearance.SetAlwaysOnTop(false);
+        Assert.False(repository.Load().AlwaysOnTop);
+        CleanupTempDir();
+    }
+
+    [Fact]
     public void SavesAndLoadsShortcutLaunchDetails()
     {
         var repository = new JsonDockRepository(Path.Combine(_tempDir, "config.json"));
@@ -98,12 +114,14 @@ public class JsonDockRepositoryTest
 
         var model = new DockModel();
         model.SetDockPosition(718.5, 28.2);
+        model.MonitorPosition = new DockMonitorPosition("monitor-interface", 125, 40);
 
         repository.Save(model);
         DockModel loadedModel = repository.Load();
 
         Assert.Equal(718.5, loadedModel.DockPositionX);
         Assert.Equal(28.2, loadedModel.DockPositionY);
+        Assert.Equal(model.MonitorPosition, loadedModel.MonitorPosition);
         CleanupTempDir();
     }
 

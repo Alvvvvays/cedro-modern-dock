@@ -31,7 +31,6 @@ public partial class MainWindow : Window
     private string _previewLabel = "";
     private readonly DispatcherTimer _previewHideDebounce = new() { Interval = TimeSpan.FromMilliseconds(80) };
     private readonly DispatcherTimer _previewCloseRefresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
-    private readonly DispatcherTimer _positionPersistTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
     public MainWindow()
     {
@@ -40,12 +39,6 @@ public partial class MainWindow : Window
         SetupFileDrop();
         DockBar.RenderTransform = _discreetScale;
         _discreetPollTimer.Tick += OnDiscreetPollTick;
-        PositionChanged += OnDockPositionChanged;
-        _positionPersistTimer.Tick += (_, _) =>
-        {
-            _positionPersistTimer.Stop();
-            PersistDockPosition();
-        };
         // The popup hides only when the pointer is neither over the popup nor
         // over a native thumbnail window (thumbnails are separate top-level
         // windows, so leaving the popup onto a thumbnail fires PointerExited).
@@ -94,74 +87,23 @@ public partial class MainWindow : Window
 
         _dockBehavior = new DockWindowBehavior(handle.Handle, UpdateStatus);
         _discreetWindowHandle = handle.Handle;
-        _dockBehavior.Apply();
+        _dockBehavior.Apply(_appServices?.AppearanceService.GetAlwaysOnTop() == true);
 
         // Initialize the dock ViewModel (loads items, starts indicator watcher).
         if (DataContext is MainWindowViewModel vm)
         {
             vm.OpenSettingsAction = () => OpenSettings(vm);
             vm.OpenThemesSettingsAction = () => OpenSettings(vm, SettingsViewModel.PageThemes);
-            vm.RepositionAction = () => ApplyDockPosition();
+            vm.RepositionAction = () =>
+            {
+                _dockBehavior.SetAlwaysOnTop(_appServices?.AppearanceService.GetAlwaysOnTop() == true);
+                ApplyDockPosition();
+            };
             vm.PreviewDismissAction = HidePreview;
             vm.Initialize();
         }
 
-        ApplyDockPosition(force: true);
-
-        // Static anchors must use the finalized window size, which SizeToContent
-        // only produces after the first layout pass. Re-apply once layout settles
-        // and whenever the dock content resizes the window.
-        if (_appServices?.PositioningService.IsDynamicPositioning() == false)
-        {
-            SizeChanged += OnDockSizeChanged;
-            Dispatcher.UIThread.Post(() => ApplyDockPosition(), DispatcherPriority.Loaded);
-        }
-    }
-
-    /// <summary>
-    /// Applies the dock position from the positioning service. In STATIC mode
-    /// this re-anchors the dock to the current screen edge; in DYNAMIC mode the
-    /// saved position is only applied once at startup (force) so the user's
-    /// drags are never overridden by subsequent refreshes.
-    /// </summary>
-    private void ApplyDockPosition(bool force = false)
-    {
-        if (_appServices == null) return;
-        ConfigureDiscreetMode();
-        if (!force && _appServices.PositioningService.IsDynamicPositioning()) return;
-        // Anchors and the saved position refer to the visible bar, which sits
-        // inside the window's zoom headroom.
-        // The screen bounds and the result are in physical pixels (the process
-        // is DPI aware), while Avalonia sizes are DIPs: convert, or the dock
-        // drifts off-center on scaled displays (by 12.5% of its width at 125%).
-        double headroom = DockBar.Margin.Left;
-        double scale = RenderScaling;
-        var (x, y) = _appServices.PositioningService.ResolvePosition(
-            (ClientSize.Width - 2 * headroom) * scale, (ClientSize.Height - 2 * headroom) * scale);
-        int offset = ZoomHeadroomPixels;
-        Position = new PixelPoint((int)x - offset, (int)y - offset);
-    }
-
-    private int ZoomHeadroomPixels => (int)Math.Round(DockBar.Margin.Left * RenderScaling);
-
-    /// <summary>
-    /// Screen position (physical px) of the visible dock bar: the window
-    /// position plus the transparent zoom headroom around the bar. Persisted
-    /// dock positions use it, so they do not depend on the headroom.
-    /// </summary>
-    public PixelPoint DockBarPosition
-    {
-        get
-        {
-            int offset = ZoomHeadroomPixels;
-            return new PixelPoint(Position.X + offset, Position.Y + offset);
-        }
-    }
-
-    private void OnDockSizeChanged(object? sender, SizeChangedEventArgs e)
-    {
-        if (_appServices?.PositioningService.IsDynamicPositioning() == false)
-            ApplyDockPosition();
+        StartDockPositioning();
     }
 
     private void OnItemPointerEntered(object? sender, PointerEventArgs e)
@@ -285,9 +227,7 @@ public partial class MainWindow : Window
         var dockVm = (MainWindowViewModel)DataContext!;
         _previewPopup.ShowFor(windows, label,
             dockVm.PreviewColorRgb, dockVm.BorderRounding,
-            dockVm.PreviewOpacity, button, DockBar,
-            verticalDock: _appServices.AppearanceService.GetVerticalDock(),
-            horizontalAnchor: _appServices.PositioningService.GetHorizontalAnchor());
+            dockVm.PreviewOpacity, button, DockBar, verticalDock: appearance.GetVerticalDock());
     }
 
     private void OnItemPointerExited(object? sender, PointerEventArgs e)
@@ -406,9 +346,7 @@ public partial class MainWindow : Window
         var dockVm = (MainWindowViewModel)DataContext!;
         _previewPopup.ShowFor(windows, label,
             dockVm.PreviewColorRgb, dockVm.BorderRounding,
-            dockVm.PreviewOpacity, anchor, DockBar,
-            verticalDock: _appServices.AppearanceService.GetVerticalDock(),
-            horizontalAnchor: _appServices.PositioningService.GetHorizontalAnchor());
+            dockVm.PreviewOpacity, anchor, DockBar, verticalDock: appearance.GetVerticalDock());
     }
 
     /// <summary>Allows dragging the borderless dock window (DYNAMIC mode only).</summary>
@@ -435,28 +373,6 @@ public partial class MainWindow : Window
         BeginMoveDrag(e);
     }
 
-    /// <summary>
-    /// PositionChanged fires for every move — including each WM_MOVE delivered
-    /// while the OS move-drag loop runs. The drag blocks the UI thread, so a
-    /// DispatcherTimer restart here only ticks after the drag ends, persisting
-    /// the final position exactly once instead of on every pixel of the drag.
-    /// </summary>
-    private void OnDockPositionChanged(object? sender, PixelPointEventArgs e)
-    {
-        if (_appServices == null) return;
-        if (!_appServices.PositioningService.IsDynamicPositioning()) return;
-        _positionPersistTimer.Stop();
-        _positionPersistTimer.Start();
-    }
-
-    private void PersistDockPosition()
-    {
-        if (_appServices == null) return;
-        if (!_appServices.PositioningService.IsDynamicPositioning()) return;
-        var position = DockBarPosition;
-        _appServices.DockService.SetDockPosition(position.X, position.Y);
-    }
-
     private void UpdateStatus(string status)
     {
         if (DataContext is MainWindowViewModel vm)
@@ -476,27 +392,13 @@ public partial class MainWindow : Window
         );
     }
 
-    /// <summary>Port of App.java handlePositioningModeChange().</summary>
-    private void HandlePositioningModeChange(DockPositioningMode mode)
-    {
-        if (_appServices == null) return;
-        var currentMode = _appServices.PositioningService.GetPositioningMode();
-        if (currentMode == DockPositioningMode.STATIC && mode == DockPositioningMode.DYNAMIC)
-        {
-            var position = DockBarPosition;
-            _appServices.DockService.SetDockPosition(position.X, position.Y);
-        }
-        _appServices.PositioningService.SetPositioningMode(mode);
-    }
-
     protected override void OnClosed(EventArgs e)
     {
         _discreetPollTimer.Stop();
         _dockContextMenu?.Close();
         _contextMenuDismissal?.Dispose();
         _contextMenuDismissal = null;
-        PositionChanged -= OnDockPositionChanged;
-        _positionPersistTimer.Stop();
+        StopDockPositioning();
         HidePreview();
         if (DataContext is MainWindowViewModel vm)
             vm.Shutdown();

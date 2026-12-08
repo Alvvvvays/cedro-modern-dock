@@ -85,24 +85,61 @@ public class DockPositioningService
 
     public bool IsDynamicPositioning() => GetPositioningMode() == DockPositioningMode.DYNAMIC;
 
+    public DockScreen? SelectScreen(IReadOnlyList<DockScreen> screens)
+    {
+        DockModel dock = _dockService.GetDock();
+        if (dock.PositioningMode == DockPositioningMode.DYNAMIC)
+        {
+            foreach (DockScreen screen in screens)
+            {
+                if (dock.MonitorPosition is { } saved
+                    ? string.Equals(saved.Id, screen.Id, StringComparison.OrdinalIgnoreCase)
+                    : screen.WorkArea.Contains(dock.DockPositionX, dock.DockPositionY))
+                    return screen;
+            }
+        }
+
+        foreach (DockScreen screen in screens)
+            if (screen.IsPrimary) return screen;
+        return screens.Count == 0 ? null : screens[0];
+    }
+
     /// <summary>
     /// Computes the dock's screen position based on the current positioning mode.
     /// Returns (x, y) in device pixels.
     /// </summary>
-    public (double X, double Y) ResolvePosition(double windowWidth, double windowHeight)
+    public (double X, double Y) ResolvePosition(double windowWidth, double windowHeight, DockScreen? screen = null)
     {
         DockModel dock = _dockService.GetDock();
 
+        var bounds = screen?.WorkArea ?? _screenBoundsProvider?.GetPrimaryScreenBounds();
+        if (bounds is not { } area)
+        {
+            return dock.PositioningMode == DockPositioningMode.DYNAMIC
+                ? (SnapToPixel(dock.DockPositionX), SnapToPixel(dock.DockPositionY))
+                : (0, 0);
+        }
+
+        var x = ResolveHorizontalPosition(area, windowWidth, dock);
+        var y = ResolveVerticalPosition(area, windowHeight, dock);
         if (dock.PositioningMode == DockPositioningMode.DYNAMIC)
-            return (SnapToPixel(dock.DockPositionX), SnapToPixel(dock.DockPositionY));
+        {
+            if (dock.MonitorPosition is { } saved && screen is { } target
+                && string.Equals(saved.Id, target.Id, StringComparison.OrdinalIgnoreCase)
+                && double.IsFinite(saved.OffsetX) && double.IsFinite(saved.OffsetY))
+            {
+                x = area.MinX + saved.OffsetX * target.Scale;
+                y = area.MinY + saved.OffsetY * target.Scale;
+            }
+            else if (dock.MonitorPosition is null && area.Contains(dock.DockPositionX, dock.DockPositionY))
+            {
+                x = dock.DockPositionX;
+                y = dock.DockPositionY;
+            }
+        }
 
-        if (_screenBoundsProvider == null)
-            return (0, 0);
-
-        var bounds = _screenBoundsProvider.GetPrimaryScreenBounds();
-        double x = SnapToPixel(ResolveHorizontalPosition(bounds, windowWidth, dock));
-        double y = SnapToPixel(ResolveVerticalPosition(bounds, windowHeight, dock));
-        return (x, y);
+        return (SnapToPixel(Math.Clamp(x, area.MinX, Math.Max(area.MinX, area.MaxX - windowWidth))),
+                SnapToPixel(Math.Clamp(y, area.MinY, Math.Max(area.MinY, area.MaxY - windowHeight))));
     }
 
     public static double SnapToPixel(double value) => Math.Round(value, MidpointRounding.AwayFromZero);

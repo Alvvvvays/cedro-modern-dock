@@ -13,6 +13,7 @@
         CanResize="False"
         SystemDecorations="None"
         ShowInTaskbar="False"
+        ShowActivated="False"
         TransparencyLevelHint="Transparent"
         Background="Transparent"
         SizeToContent="WidthAndHeight"

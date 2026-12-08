@@ -228,6 +228,7 @@ public partial class SettingsViewModel : ViewModelBase
     public string AcknowledgementsText => T("settings.general.acknowledgements");
     public string StartWithWindowsText => T("settings.general.startWithWindows");
     public string ShowUnpinnedRunningAppsText => T("settings.general.showUnpinnedRunningApps");
+    public string AlwaysOnTopText => T("settings.general.alwaysOnTop");
     public string ArrangeVerticalText => T("settings.general.arrangeVertical");
     public string CustomColorText => T("settings.customColor");
 
@@ -256,6 +257,13 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     private bool _showUnpinnedRunningApps = true;
+    private bool _alwaysOnTop;
+    public bool AlwaysOnTop
+    {
+        get => _alwaysOnTop;
+        set => SetProperty(ref _alwaysOnTop, value);
+    }
+
     public bool ShowUnpinnedRunningApps
     {
         get => _showUnpinnedRunningApps;
@@ -329,6 +337,7 @@ public partial class SettingsViewModel : ViewModelBase
         SelectedLanguage = _appServices.LocalizationService.GetCurrentLanguage();
         IsAutoStartEnabled = Infrastructure.Windows.Adapters.AutoStartHelper.IsAutoStartEnabled();
         ShowUnpinnedRunningApps = app.GetShowUnpinnedRunningApps();
+        AlwaysOnTop = app.GetAlwaysOnTop();
         IsVerticalDock = app.GetVerticalDock();
         IsDiscreetMode = app.GetDiscreetMode();
         DiscreetModeDelay = app.GetDiscreetModeDelay();
@@ -359,6 +368,7 @@ public partial class SettingsViewModel : ViewModelBase
             case nameof(SelectedLanguage): OnLanguageChanged(SelectedLanguage); break;
             case nameof(IsAutoStartEnabled): OnAutoStartChanged(); break;
             case nameof(ShowUnpinnedRunningApps): OnShowUnpinnedRunningAppsChanged(); break;
+            case nameof(AlwaysOnTop): _appServices.AppearanceService.SetAlwaysOnTop(AlwaysOnTop); _dockRefreshAction(); break;
             case nameof(IsVerticalDock): OnVerticalDockChanged(); break;
             case nameof(IsDiscreetMode): _appServices.AppearanceService.SetDiscreetMode(IsDiscreetMode); _dockRefreshAction(); break;
             case nameof(DiscreetModeDelay): _appServices.AppearanceService.SetDiscreetModeDelay(DiscreetModeDelay); _dockRefreshAction(); break;

@@ -10,7 +10,6 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CedroModernDock.Core.Application;
 using CedroModernDock.Core.Domain;
-using CedroModernDock.Core.Models;
 using CedroModernDock.Infrastructure.Windows.Native;
 using CedroModernDock.ViewModels;
 
@@ -50,7 +49,6 @@ public partial class WindowPreviewPopup : Window
     private Visual? _positionDockBar;
     private bool _repositionPending;
     private bool _verticalDock;
-    private DockHorizontalAnchor _horizontalAnchor = DockHorizontalAnchor.LEFT;
     private double _fadeValue = 1;
     private bool _fadeIn;
     private bool _fadeFinishHide;
@@ -82,6 +80,9 @@ public partial class WindowPreviewPopup : Window
         // must not vanish while the cursor is still over the thumbnail, so the
         // hide is deferred and re-checked against the cursor position.
         _closeDebounceTimer.Tick += (_, _) => UpdateCloseButtons();
+        // Moving to a differently scaled monitor can change the row geometry
+        // after the window has already been shown.
+        ScalingChanged += (_, _) => _repositionPending = true;
         // Position only once the window has a real layout size: before the first
         // Show the content tree is not attached (DesiredSize is 0), and after
         // BuildRows the measure is invalidated, so positioning in ShowFor would
@@ -91,7 +92,10 @@ public partial class WindowPreviewPopup : Window
             if (!_repositionPending) return;
             _repositionPending = false;
             if (_positionAnchor is { } anchor && _positionDockBar is { } dockBar)
+            {
                 PositionNear(anchor, dockBar);
+                QueueThumbnailRegistration();
+            }
         };
     }
 
@@ -111,10 +115,9 @@ public partial class WindowPreviewPopup : Window
     /// </summary>
     public void ShowFor(IReadOnlyList<WindowInfo> windows, string appLabel,
         string colorRgb, int rounding, double transparency, Button anchor, Visual dockBar,
-        bool verticalDock = false, DockHorizontalAnchor horizontalAnchor = DockHorizontalAnchor.LEFT)
+        bool verticalDock = false)
     {
         _verticalDock = verticalDock;
-        _horizontalAnchor = horizontalAnchor;
         _appLabel = appLabel;
         _colorRgb = colorRgb;
         _rounding = rounding;
@@ -141,15 +144,7 @@ public partial class WindowPreviewPopup : Window
         {
             StartFade(true, finishHide: false);
         }
-        else if (!_regPostQueued)
-        {
-            _regPostQueued = true;
-            Dispatcher.UIThread.Post(() =>
-            {
-                _regPostQueued = false;
-                RegisterThumbnails();
-            }, DispatcherPriority.Loaded);
-        }
+        QueueThumbnailRegistration();
     }
 
     private void BuildRows(IReadOnlyList<WindowInfo> windows)
@@ -231,16 +226,16 @@ public partial class WindowPreviewPopup : Window
     private void PositionNear(Button anchor, Visual dockBar)
     {
         Measure(Size.Infinity);
-        double scale = RenderScaling;
-        int w = (int)(DesiredSize.Width * scale);
-        int h = (int)(DesiredSize.Height * scale);
-
         var anchorCenter = anchor.PointToScreen(new Point(anchor.Bounds.Width / 2, anchor.Bounds.Height / 2));
 
         var screens = Screens;
         var screen = screens.ScreenFromPoint(anchorCenter);
         if (screen is null && screens.All.Count > 0)
             screen = screens.All[0];
+        // The popup can still report the previous monitor's DPI on first show.
+        double scale = screen?.Scaling ?? RenderScaling;
+        int w = (int)Math.Ceiling(DesiredSize.Width * scale);
+        int h = (int)Math.Ceiling(DesiredSize.Height * scale);
 
         // The popup must sit outside the visible dock bar (not the dock window,
         // whose transparent zoom headroom surrounds the bar). With a small dock
@@ -269,50 +264,31 @@ public partial class WindowPreviewPopup : Window
         var barTopLeft = dockBar.PointToScreen(new Point(0, 0));
         var barBottomRight = dockBar.PointToScreen(new Point(dockBar.Bounds.Width, dockBar.Bounds.Height));
 
-        // Place below the dock by default; above when the dock is in the lower half.
+        if (_verticalDock)
+        {
+            int left = barTopLeft.X - (int)Math.Ceiling(clearLeft * scale);
+            int right = barBottomRight.X + (int)Math.Ceiling(clearRight * scale);
+            int gap = (int)Math.Ceiling(4 * scale);
+            Position = WindowPreviewPlacement.BesideVerticalDock(
+                screen?.WorkingArea, left, right, anchorCenter.Y, new PixelSize(w, h), gap);
+            return;
+        }
+
+        // Horizontal dock: keep the preview below unless it needs the space above.
         int popupX = anchorCenter.X - w / 2;
         int popupY = barBottomRight.Y + (int)(clearBelow * scale) + 4;
         if (screen is not null)
         {
             var work = screen.WorkingArea;
-            if (_verticalDock)
-            {
-                // Vertical dock: popup to the left/right of the dock, flush
-                // against the bar's outer edge with the same 4px gap horizontal
-                // mode uses below the dock. Dock on the left edge -> popup on
-                // the right; dock on the right edge -> popup on the left.
-                int popupRightX = barBottomRight.X + (int)(clearRight * scale) + 4;
-                int popupLeftX = barTopLeft.X - (int)(clearLeft * scale) - w - 4;
+            if (popupY + h > work.Bottom)
+                popupY = barTopLeft.Y - (int)(clearAbove * scale) - h - 4;
 
-                bool placeRight = _horizontalAnchor != DockHorizontalAnchor.RIGHT;
-                int px = placeRight ? popupRightX : popupLeftX;
-                int py = anchorCenter.Y - h / 2;
-
-                if (placeRight && px + w > work.Right)
-                    px = popupLeftX;
-                else if (!placeRight && px < work.X)
-                    px = popupRightX;
-
-                popupX = Math.Max(work.X + 4, Math.Min(px, work.Right - w - 4));
-                popupY = Math.Max(work.Y + 4, Math.Min(py, work.Bottom - h - 4));
-            }
-            else
-            {
-                if (popupY + h > work.Bottom)
-                    popupY = barTopLeft.Y - (int)(clearAbove * scale) - h - 4;
-
-                popupX = Math.Max(work.X + 4, Math.Min(popupX, work.Right - w - 4));
-                popupY = Math.Max(work.Y + 4, popupY);
-            }
+            popupX = Math.Max(work.X + 4, Math.Min(popupX, work.Right - w - 4));
+            popupY = Math.Max(work.Y + 4, popupY);
         }
         Position = new PixelPoint(popupX, popupY);
     }
 
-    /// <summary>
-    /// Single registration path: layout must be final before creating the native
-    /// thumbnail windows (they are positioned at the row areas' screen coords),
-    /// so defer to Loaded priority. Source HWNDs were stored by ShowFor.
-    /// </summary>
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
@@ -327,8 +303,19 @@ public partial class WindowPreviewPopup : Window
             exStyle &= ~Win32Constants.WS_EX_APPWINDOW;
             User32.SetWindowLongPtr(_hwnd, Win32Constants.GWL_EXSTYLE, new IntPtr(exStyle));
         }
+    }
 
-        Dispatcher.UIThread.Post(RegisterThumbnails, DispatcherPriority.Loaded);
+    // Position the native thumbnail windows after layout settles. A monitor
+    // change may require another pass at the destination DPI.
+    private void QueueThumbnailRegistration()
+    {
+        if (_regPostQueued) return;
+        _regPostQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _regPostQueued = false;
+            if (IsVisible) RegisterThumbnails();
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -343,21 +330,22 @@ public partial class WindowPreviewPopup : Window
 
         for (int i = 0; i < _rows.Count && i < _sourceHandles.Count; i++)
         {
-            if (_rows[i].Thumb != null) continue;
-            var area = _rows[i].Area;
-            var matrix = area.TransformToVisual(this);
-            if (matrix == null) continue;
-            var bounds = area.Bounds.TransformToAABB(matrix.Value);
-            if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+            var row = _rows[i];
+            var area = row.Area;
+            if (area.Bounds.Width <= 0 || area.Bounds.Height <= 0) continue;
 
             IntPtr sourceHwnd = _sourceHandles[i];
             if (sourceHwnd == IntPtr.Zero) continue;
 
-            // Physical pixels on screen: window-relative bounds + window position.
-            int px = (int)(Position.X + bounds.X * scale);
-            int py = (int)(Position.Y + bounds.Y * scale);
-            int pw = (int)Math.Ceiling(bounds.Width * scale);
-            int ph = (int)Math.Ceiling(bounds.Height * scale);
+            var origin = area.PointToScreen(new Point(0, 0));
+            int px = origin.X, py = origin.Y;
+            int pw = (int)Math.Ceiling(area.Bounds.Width * scale);
+            int ph = (int)Math.Ceiling(area.Bounds.Height * scale);
+            if (row.Thumb?.ScreenRect == (px, py, pw, ph)) continue;
+            row.Thumb?.Dispose();
+            row.Close?.Dispose();
+            row.Thumb = null;
+            row.Close = null;
 
             ThumbnailWindow thumb;
             try
@@ -373,7 +361,6 @@ public partial class WindowPreviewPopup : Window
             {
                 continue;
             }
-            var row = _rows[i];
             row.Thumb = thumb;
 
             // The close button overlays the thumbnail's top-right corner. It is
@@ -490,8 +477,8 @@ public partial class WindowPreviewPopup : Window
     /// </summary>
     public bool IsPointOverPopup(int x, int y)
     {
-        int w = (int)(Width * RenderScaling);
-        int h = (int)(Height * RenderScaling);
+        int w = (int)Math.Ceiling(ClientSize.Width * RenderScaling);
+        int h = (int)Math.Ceiling(ClientSize.Height * RenderScaling);
         if (x >= Position.X && x < Position.X + w && y >= Position.Y && y < Position.Y + h)
             return true;
         foreach (var row in _rows)

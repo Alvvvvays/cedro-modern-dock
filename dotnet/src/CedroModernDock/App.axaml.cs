@@ -128,20 +128,8 @@ public partial class App : Application
             _appServices,
             _mainWindow,
             _mainViewModel.UpdateDockUI,
-            mode => HandlePositioningModeChange(mode)
+            _mainWindow.HandlePositioningModeChange
         );
-    }
-
-    private static void HandlePositioningModeChange(DockPositioningMode mode)
-    {
-        if (_appServices == null || _mainWindow == null) return;
-        var currentMode = _appServices.PositioningService.GetPositioningMode();
-        if (currentMode == DockPositioningMode.STATIC && mode == DockPositioningMode.DYNAMIC)
-        {
-            var position = _mainWindow.DockBarPosition;
-            _appServices.DockService.SetDockPosition(position.X, position.Y);
-        }
-        _appServices.PositioningService.SetPositioningMode(mode);
     }
 
     /// <summary>

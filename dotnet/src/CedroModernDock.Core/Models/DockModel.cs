@@ -61,6 +61,10 @@ public class DockModel
     [JsonInclude]
     public double DockPositionY { get; private set; }
 
+    [JsonPropertyName("dockMonitorPosition")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DockMonitorPosition? MonitorPosition { get; set; }
+
     [JsonPropertyName("positioningMode")]
     public DockPositioningMode PositioningMode { get; set; } = DockPositioningMode.STATIC;
 
@@ -87,6 +91,9 @@ public class DockModel
 
     [JsonPropertyName("showUnpinnedRunningApps")]
     public bool ShowUnpinnedRunningApps { get; set; } = true;
+
+    [JsonPropertyName("alwaysOnTop")]
+    public bool AlwaysOnTop { get; set; }
 
     [JsonPropertyName("verticalDock")]
     public bool VerticalDock { get; set; }
