@@ -33,9 +33,10 @@ public partial class WindowPreviewPopup : Window
     private const int TitleMaxWidth = 123;
 
     // Fast fade-in/out applied to the popup window and to each native thumbnail
-    // (driven via layered-window alpha so the DWM previews fade in lock-step).
+    // using DWM thumbnail opacity for the live images.
     private const double FadeMilliseconds = 120;
     private const double FadeTickMilliseconds = 12;
+    private const int MaxRegistrationRetries = 4;
 
     private readonly List<PreviewRow> _rows = new();
     private IReadOnlyList<IntPtr> _sourceHandles = Array.Empty<IntPtr>();
@@ -45,6 +46,8 @@ public partial class WindowPreviewPopup : Window
     private int _rounding = 12;
     private IntPtr _hwnd;
     private bool _regPostQueued;
+    private int _registrationRetries;
+    private readonly DispatcherTimer _registrationTimer = new();
     private Button? _positionAnchor;
     private Visual? _positionDockBar;
     private bool _repositionPending;
@@ -76,6 +79,12 @@ public partial class WindowPreviewPopup : Window
     {
         InitializeComponent();
         _fadeTimer.Tick += (_, _) => OnFadeTick();
+        _registrationTimer.Tick += (_, _) =>
+        {
+            _registrationTimer.Stop();
+            _registrationRetries++;
+            QueueThumbnailRegistration();
+        };
         // When the pointer leaves a row (or its close button), the close button
         // must not vanish while the cursor is still over the thumbnail, so the
         // hide is deferred and re-checked against the cursor position.
@@ -131,7 +140,7 @@ public partial class WindowPreviewPopup : Window
         // Cancel any in-flight fade so the new preview starts from a clean,
         // fully opaque state (e.g. re-showing right after a hide began).
         CancelFade();
-        BuildRows(windows);
+        BuildRows(windows, anchor);
         if (wasVisible) PositionNear(anchor, dockBar);
         if (!wasVisible)
         {
@@ -147,10 +156,9 @@ public partial class WindowPreviewPopup : Window
         QueueThumbnailRegistration();
     }
 
-    private void BuildRows(IReadOnlyList<WindowInfo> windows)
+    private void BuildRows(IReadOnlyList<WindowInfo> windows, Button anchor)
     {
         ClearRows();
-        _rows.Clear();
 
         var parts = _colorRgb.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         byte r = parts.Length > 0 && byte.TryParse(parts[0], out var rv) ? rv : (byte)0;
@@ -162,12 +170,27 @@ public partial class WindowPreviewPopup : Window
         var textBrush = WindowTitleFormatter.IsDarkBackground(_colorRgb)
             ? (IBrush)new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC))
             : new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44));
+        var appIcon = anchor.DataContext switch
+        {
+            DockItemViewModel item => item.Icon,
+            RunningAppViewModel app => app.Icon,
+            _ => null
+        };
 
         foreach (var window in windows)
         {
             // Placeholder sizing the row; the real thumbnail is a native
             // ThumbnailWindow positioned over this area at screen coordinates.
-            var thumbArea = new Border { Width = ThumbWidth, Height = ThumbHeight, Background = Brushes.Transparent };
+            var thumbArea = new Border
+            {
+                Width = ThumbWidth, Height = ThumbHeight, Background = Brushes.Transparent,
+                // A source may close or decline a live preview. Keep the card recognizable
+                // and actionable while waiting for DWM, even if it never supplies an image.
+                Child = appIcon is not null
+                    ? new Image { Source = appIcon, Width = 32, Height = 32, Stretch = Stretch.Uniform }
+                    : new Border { Width = 32, Height = 23, BorderBrush = textBrush,
+                        BorderThickness = new Thickness(1, 4, 1, 1), CornerRadius = new CornerRadius(2) }
+            };
             var title = new TextBlock
             {
                 Text = WindowTitleFormatter.Format(window.Title, _appLabel),
@@ -213,6 +236,8 @@ public partial class WindowPreviewPopup : Window
 
     private void ClearRows()
     {
+        _registrationTimer.Stop();
+        _registrationRetries = 0;
         foreach (var row in _rows)
         {
             row.Thumb?.Dispose();
@@ -314,7 +339,7 @@ public partial class WindowPreviewPopup : Window
         Dispatcher.UIThread.Post(() =>
         {
             _regPostQueued = false;
-            if (IsVisible) RegisterThumbnails();
+            if (IsVisible && !_fadeFinishHide) RegisterThumbnails();
         }, DispatcherPriority.Loaded);
     }
 
@@ -325,14 +350,22 @@ public partial class WindowPreviewPopup : Window
     /// </summary>
     private void RegisterThumbnails()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero)
+        {
+            ScheduleRegistrationRetry();
+            return;
+        }
         double scale = RenderScaling;
 
         for (int i = 0; i < _rows.Count && i < _sourceHandles.Count; i++)
         {
             var row = _rows[i];
             var area = row.Area;
-            if (area.Bounds.Width <= 0 || area.Bounds.Height <= 0) continue;
+            if (area.Bounds.Width <= 0 || area.Bounds.Height <= 0)
+            {
+                ScheduleRegistrationRetry();
+                continue;
+            }
 
             IntPtr sourceHwnd = _sourceHandles[i];
             if (sourceHwnd == IntPtr.Zero) continue;
@@ -341,36 +374,45 @@ public partial class WindowPreviewPopup : Window
             int px = origin.X, py = origin.Y;
             int pw = (int)Math.Ceiling(area.Bounds.Width * scale);
             int ph = (int)Math.Ceiling(area.Bounds.Height * scale);
-            if (row.Thumb?.ScreenRect == (px, py, pw, ph)) continue;
-            row.Thumb?.Dispose();
-            row.Close?.Dispose();
-            row.Thumb = null;
-            row.Close = null;
-
-            ThumbnailWindow thumb;
-            try
+            if (row.Thumb is { } existing && existing.ScreenRect != (px, py, pw, ph))
             {
-                // Same rounding rule as the Avalonia rows: follow the dock
-                // rounding, capped at the DWM maximum, with no minimum.
-                int rounding = Math.Min(_rounding, MaxRounding);
-                thumb = new ThumbnailWindow(sourceHwnd, px, py, pw, ph, rounding);
-                if (_fadeValue < 1)
-                    thumb.SetOpacity((byte)Math.Clamp(_fadeValue * 255, 0, 255));
+                if (existing.ScreenRect.Width == pw && existing.ScreenRect.Height == ph)
+                    existing.Move(px, py);
+                else
+                {
+                    existing.Dispose();
+                    row.Thumb = null;
+                }
             }
-            catch (Exception)
+            if (row.Thumb is null)
             {
-                continue;
+                try
+                {
+                    row.Thumb = new ThumbnailWindow(sourceHwnd, px, py, pw, ph, Math.Min(_rounding, MaxRounding),
+                        owner: _hwnd, opacity: (byte)Math.Round(_fadeValue * 255));
+                }
+                catch (InvalidOperationException)
+                {
+                    ScheduleRegistrationRetry();
+                }
             }
-            row.Thumb = thumb;
-
-            // The close button overlays the thumbnail's top-right corner. It is
-            // hidden until the row is hovered; clicking it requests closing the
-            // source window. It lives in its own native window so it renders
-            // above the DWM thumbnail (see PreviewCloseButtonWindow).
-            var close = new PreviewCloseButtonWindow(px + pw - PreviewCloseButtonWindow.Size - 2, py + 2);
-            close.Clicked += () => CloseRequested?.Invoke(sourceHwnd);
-            close.PointerExited += () => ScheduleCloseButtonCheck();
-            row.Close = close;
+            // Keep the close action available even if this source has no live image.
+            int closeX = px + pw - PreviewCloseButtonWindow.Size - 2, closeY = py + 2;
+            if (row.Close is null)
+            {
+                try
+                {
+                    row.Close = new PreviewCloseButtonWindow(closeX, closeY, owner: _hwnd);
+                    row.Close.Clicked += () => CloseRequested?.Invoke(sourceHwnd);
+                    row.Close.PointerExited += () => ScheduleCloseButtonCheck();
+                }
+                catch (InvalidOperationException)
+                {
+                    ScheduleRegistrationRetry();
+                }
+            }
+            else if (row.Close.ScreenRect.X != closeX || row.Close.ScreenRect.Y != closeY)
+                row.Close.Move(closeX, closeY);
 
             // Hover keep-alive uses the whole row's screen rect (thumbnail +
             // title), so the close button stays while the cursor is anywhere
@@ -390,6 +432,14 @@ public partial class WindowPreviewPopup : Window
         // window was closed and the popup re-shows): sync the close buttons to
         // the cursor so the hovered row's button is visible immediately.
         UpdateCloseButtons();
+    }
+
+    private void ScheduleRegistrationRetry()
+    {
+        if (!IsVisible || _fadeFinishHide || _registrationTimer.IsEnabled ||
+            _registrationRetries >= MaxRegistrationRetries) return;
+        _registrationTimer.Interval = TimeSpan.FromMilliseconds(100 << _registrationRetries);
+        _registrationTimer.Start();
     }
 
     /// <summary>
@@ -510,6 +560,7 @@ public partial class WindowPreviewPopup : Window
         // Fade out, then tear down the rows and hide the window. If the pointer
         // returns during the fade (hover), CancelHide re-shows instead.
         if (!IsVisible) return;
+        _registrationTimer.Stop();
         ReleasePressedCapture();
         StartFade(false, finishHide: true);
     }
@@ -554,8 +605,12 @@ public partial class WindowPreviewPopup : Window
     /// <summary>Reverses an in-progress fade-out (pointer returned over the popup).</summary>
     public void CancelHide()
     {
-        if (!_fadeRunning || _fadeIn) return;
-        StartFade(true, finishHide: false);
+        if (_fadeRunning && !_fadeIn) StartFade(true, finishHide: false);
+        if (IsVisible && !_registrationTimer.IsEnabled && _rows.Any(row => row.Thumb is null || row.Close is null))
+        {
+            _registrationRetries = 0;
+            QueueThumbnailRegistration();
+        }
     }
 
     /// <summary>
@@ -592,7 +647,12 @@ public partial class WindowPreviewPopup : Window
         Opacity = value;
         byte alpha = (byte)Math.Clamp(value * 255, 0, 255);
         foreach (var row in _rows)
-            row.Thumb?.SetOpacity(alpha);
+        {
+            if (row.Thumb is not { } thumb || thumb.SetOpacity(alpha)) continue;
+            thumb.Dispose();
+            row.Thumb = null;
+            ScheduleRegistrationRetry();
+        }
     }
 
     private void FinishHide()

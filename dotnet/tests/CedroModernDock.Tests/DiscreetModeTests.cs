@@ -49,6 +49,37 @@ public class DiscreetModeTests
         Assert.True(state.Update(true, false, 0, TimeSpan.Zero));
     }
 
+    [Fact]
+    public void CrossingAnIdleDockNeverWakesItAndSeparateVisitsDoNotAddUp()
+    {
+        var state = new DiscreetModeState();
+        bool IdleAt(int milliseconds, bool over = false) =>
+            state.Update(true, false, 300, TimeSpan.FromMilliseconds(milliseconds), over);
+
+        Assert.False(IdleAt(0));
+        Assert.True(IdleAt(300));
+        Assert.True(IdleAt(350, over: true));
+        Assert.True(IdleAt(450, over: true));
+        Assert.True(IdleAt(500));
+        Assert.True(IdleAt(550, over: true));
+        Assert.True(IdleAt(699, over: true));
+        Assert.False(IdleAt(700, over: true));
+        Assert.False(IdleAt(750));
+        Assert.False(IdleAt(1049));
+        Assert.True(IdleAt(1050));
+    }
+
+    [Fact]
+    public void ExplicitInteractionWakesImmediatelyEvenDuringPendingHover()
+    {
+        var state = new DiscreetModeState();
+        Assert.True(state.Update(true, false, 0, TimeSpan.Zero));
+        Assert.True(state.Update(true, false, 0, TimeSpan.FromMilliseconds(10), pointerOverDock: true));
+        Assert.False(state.Update(true, true, 0, TimeSpan.FromMilliseconds(11), pointerOverDock: true));
+        Assert.False(state.Update(true, false, 0, TimeSpan.FromMilliseconds(12), pointerOverDock: true));
+        Assert.True(state.Update(true, false, 0, TimeSpan.FromMilliseconds(13)));
+    }
+
     [Theory]
     [InlineData(-1, 0)]
     [InlineData(450, 450)]

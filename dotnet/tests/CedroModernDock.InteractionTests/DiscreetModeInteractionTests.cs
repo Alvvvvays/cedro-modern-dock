@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -9,7 +10,6 @@ using CedroModernDock.Controls;
 using CedroModernDock.Core.Application;
 using CedroModernDock.Core.Domain;
 using CedroModernDock.Core.Models;
-using CedroModernDock.Infrastructure.Windows.Native;
 using CedroModernDock.Infrastructure.Windows.Persistence;
 using CedroModernDock.ViewModels;
 using CedroModernDock.Views;
@@ -90,6 +90,34 @@ public class DiscreetModeInteractionTests
         Assert.False(fixture.IsInteracting());
     }
 
+    [AvaloniaFact]
+    public void PointerHitsOnlyTheVisibleBarAtItsCurrentScale()
+    {
+        using var fixture = new Fixture();
+        fixture.Window.Position = new PixelPoint(-1200, 170);
+        var bar = fixture.Window.FindControl<Panel>("DockBar")!;
+        bar.Width = 400;
+        fixture.ViewModel.BorderRounding = 16;
+        fixture.Window.UpdateLayout();
+        var size = bar.Bounds.Size;
+        Assert.True(size.Width > 0 && size.Height > 0);
+        Assert.True(bar.Margin.Bottom > 0);
+        PixelPoint justInsideActiveEdge = default;
+        foreach (bool idle in new[] { false, true })
+        {
+            fixture.SetIdle(idle);
+            Pump(450);
+            if (!idle) justInsideActiveEdge = bar.PointToScreen(new Point(size.Width - 2, size.Height / 2));
+            Assert.Equal(!idle, fixture.HitsDock(justInsideActiveEdge));
+            Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(1, 1))));
+            Assert.True(fixture.HitsDock(bar.PointToScreen(new Point(size.Width / 2, size.Height / 2))));
+            Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(size.Width / 2, size.Height + 3))));
+            Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(size.Width + 3, size.Height / 2))));
+            Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(size.Width / 2, -3))));
+            Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(-3, size.Height / 2))));
+        }
+    }
+
     private static void Pump(int milliseconds)
     {
         var clock = Stopwatch.StartNew();
@@ -126,7 +154,9 @@ public class DiscreetModeInteractionTests
         public void SetIdle(bool idle) => typeof(MainWindow).GetMethod("SetDiscreetIdle", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(Window, new object[] { idle });
         public bool IsInteracting() => (bool)typeof(MainWindow).GetMethod("IsDiscreetInteractionActive", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(Window, new object[] { new POINT { X = -10000, Y = -10000 } })!;
+            .Invoke(Window, null)!;
+        public bool HitsDock(PixelPoint point) => (bool)typeof(MainWindow).GetMethod("IsPointerOnDock", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(Window, new object[] { point })!;
         public DockModel Load() => _model;
         public void Save(DockModel model) { }
         public void Dispose()

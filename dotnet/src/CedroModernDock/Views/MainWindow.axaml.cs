@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         SetupDragReorder();
         SetupFileDrop();
         DockBar.RenderTransform = _discreetScale;
+        DockBar.AddHandler(PointerPressedEvent, (_, _) => WakeDiscreetMode(), RoutingStrategies.Tunnel);
         _discreetPollTimer.Tick += OnDiscreetPollTick;
         // The popup hides only when the pointer is neither over the popup nor
         // over a native thumbnail window (thumbnails are separate top-level
@@ -86,7 +87,6 @@ public partial class MainWindow : Window
         }
 
         _dockBehavior = new DockWindowBehavior(handle.Handle, UpdateStatus);
-        _discreetWindowHandle = handle.Handle;
         _dockBehavior.Apply(_appServices?.AppearanceService.GetAlwaysOnTop() == true);
 
         // Initialize the dock ViewModel (loads items, starts indicator watcher).
@@ -198,6 +198,11 @@ public partial class MainWindow : Window
         List<WindowInfo> windows)
     {
         if (requestId != _previewRequestId || _hoveredButton != button) return;
+        if (_isDiscreetIdle && windows.Count > 0)
+        {
+            _deferredHoverPreview = () => OnPreviewLoaded(requestId, button, label, windows);
+            return;
+        }
         if (windows.Count == 0)
         {
             if (_previewPopup?.IsVisible == true)
@@ -233,7 +238,11 @@ public partial class MainWindow : Window
 
     private void OnItemPointerExited(object? sender, PointerEventArgs e)
     {
-        if (_hoveredButton == sender) _hoveredButton = null;
+        if (_hoveredButton == sender)
+        {
+            _hoveredButton = null;
+            _deferredHoverPreview = null;
+        }
         _previewHideDebounce.Stop();
         // During fast icon-to-icon moves the previous icon's Exit can be
         // delivered AFTER the next icon's Enter. Re-arming the hide timer then
@@ -247,12 +256,14 @@ public partial class MainWindow : Window
     private void HidePreview()
     {
         ++_previewRequestId;
+        _deferredHoverPreview = null;
         _previewPopup?.HidePopup();
         _hoveredButton = null;
     }
 
     private void OnPopupPointerEntered()
     {
+        WakeDiscreetMode();
         _previewHideDebounce.Stop();
         // Pointer returned during a fade-out: reverse it instead of hiding.
         _previewPopup?.CancelHide();

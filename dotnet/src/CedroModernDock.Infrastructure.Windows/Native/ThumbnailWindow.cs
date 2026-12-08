@@ -32,7 +32,7 @@ public sealed class ThumbnailWindow : IDisposable
 
     private static readonly nint WndProcPtr = Marshal.GetFunctionPointerForDelegate(WndProcImpl);
 
-    private readonly IntPtr _hwnd;
+    private IntPtr _hwnd;
     private IntPtr _thumb;
     private int _x, _y, _width, _height;
 
@@ -64,14 +64,15 @@ public sealed class ThumbnailWindow : IDisposable
     /// nearest supported preset (square, small ~4px or standard ~8px), so very
     /// small dock roundings yield nearly square previews instead of the fixed 8px.
     /// </summary>
-    public ThumbnailWindow(IntPtr sourceHwnd, int x, int y, int width, int height, int rounding = 8)
+    public ThumbnailWindow(IntPtr sourceHwnd, int x, int y, int width, int height, int rounding = 8,
+        IntPtr owner = default, byte opacity = 255)
     {
         _x = x; _y = y; _width = width; _height = height;
         _hwnd = User32.CreateWindowEx(
             (uint)(Win32Constants.WS_EX_TOOLWINDOW | Win32Constants.WS_EX_NOACTIVATE),
             ClassName, "",
-            (uint)(Win32Constants.WS_POPUP | Win32Constants.WS_VISIBLE),
-            x, y, width, height, IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
+            Win32Constants.WS_POPUP,
+            x, y, width, height, owner, IntPtr.Zero, _hInstance, IntPtr.Zero);
 
         if (_hwnd == IntPtr.Zero)
             throw new InvalidOperationException("Failed to create thumbnail window");
@@ -84,13 +85,24 @@ public sealed class ThumbnailWindow : IDisposable
         };
         DwmThumbnailInterop.SetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, corner);
 
-        if (!DwmThumbnailInterop.Register(_hwnd, sourceHwnd, out _thumb))
-            throw new InvalidOperationException("Failed to register DWM thumbnail");
-
-        var rect = new DwmThumbnailInterop.RECT { Left = 0, Top = 0, Right = width, Bottom = height };
-        DwmThumbnailInterop.Update(_thumb, rect);
-
-        User32.SetWindowPos(_hwnd, Win32Constants.HWND_TOPMOST, x, y, width, height, 0);
+        try
+        {
+            if (!DwmThumbnailInterop.Register(_hwnd, sourceHwnd, out _thumb))
+                throw new InvalidOperationException("Failed to register DWM thumbnail");
+            if (!DwmThumbnailInterop.QuerySourceSize(_thumb, out var size) || size.Cx <= 0 || size.Cy <= 0)
+                throw new InvalidOperationException("DWM thumbnail source is unavailable");
+            var rect = new DwmThumbnailInterop.RECT { Right = width, Bottom = height };
+            if (!DwmThumbnailInterop.Update(_thumb, rect, opacity))
+                throw new InvalidOperationException("Failed to configure DWM thumbnail");
+            if (!User32.SetWindowPos(_hwnd, Win32Constants.HWND_TOPMOST, x, y, width, height,
+                    Win32Constants.SWP_NOACTIVATE | Win32Constants.SWP_SHOWWINDOW))
+                throw new InvalidOperationException("Failed to show thumbnail window");
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public void Move(int x, int y)
@@ -101,20 +113,9 @@ public sealed class ThumbnailWindow : IDisposable
     }
 
     /// <summary>
-    /// Sets the window's per-window alpha (0..255) via layered attributes, used
-    /// to fade thumbnails in/out in sync with the popup window.
+    /// Fades the live image without changing its destination window's redirection surface.
     /// </summary>
-    public void SetOpacity(byte alpha)
-    {
-        IntPtr exStylePtr = User32.GetWindowLongPtr(_hwnd, Win32Constants.GWL_EXSTYLE);
-        int exStyle = exStylePtr.ToInt32();
-        if ((exStyle & Win32Constants.WS_EX_LAYERED) == 0)
-        {
-            User32.SetWindowLongPtr(_hwnd, Win32Constants.GWL_EXSTYLE,
-                new IntPtr(exStyle | Win32Constants.WS_EX_LAYERED));
-        }
-        User32.SetLayeredWindowAttributes(_hwnd, 0, alpha, Win32Constants.LWA_ALPHA);
-    }
+    public bool SetOpacity(byte alpha) => DwmThumbnailInterop.SetOpacity(_thumb, alpha);
 
     public void Dispose()
     {
@@ -124,6 +125,9 @@ public sealed class ThumbnailWindow : IDisposable
             _thumb = IntPtr.Zero;
         }
         if (_hwnd != IntPtr.Zero)
+        {
             User32.DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
     }
 }

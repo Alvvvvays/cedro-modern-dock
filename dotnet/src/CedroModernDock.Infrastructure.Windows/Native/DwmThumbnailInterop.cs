@@ -113,6 +113,13 @@ public static class DwmThumbnailInterop
         return DwmQueryThumbnailSourceSize(thumbId, out size) == 0;
     }
 
+    public static bool SetOpacity(IntPtr thumbId, byte opacity)
+    {
+        if (thumbId == IntPtr.Zero) return false;
+        var props = new DwmThumbnailProperties { Flags = DWM_TNP_OPACITY, Opacity = opacity };
+        return DwmUpdateThumbnailProperties(thumbId, ref props) == 0;
+    }
+
     /// <summary>
     /// Sets a DWM window attribute (e.g. DWMWA_WINDOW_CORNER_PREFERENCE).
     /// Best-effort: returns false on failure (e.g. unsupported on Win10).

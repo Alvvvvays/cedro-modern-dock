@@ -23,7 +23,7 @@ public partial class MainWindow
         }
     };
     private bool _isDiscreetIdle;
-    private IntPtr _discreetWindowHandle;
+    private Action? _deferredHoverPreview;
 
     private void ConfigureDiscreetMode()
     {
@@ -50,24 +50,29 @@ public partial class MainWindow
         if (_appServices == null) return;
         // A failed cursor query must not fade a dock that might be in use.
         if (!User32.GetCursorPos(out var cursor)) return;
-        SetDiscreetIdle(_discreetState.Update(_appServices.AppearanceService.GetDiscreetMode(), IsDiscreetInteractionActive(cursor),
-            _appServices.AppearanceService.GetDiscreetModeDelay(), _discreetClock.Elapsed));
+        bool overBar = IsPointerOnDock(new PixelPoint(cursor.X, cursor.Y));
+        SetDiscreetIdle(_discreetState.Update(_appServices.AppearanceService.GetDiscreetMode(), IsDiscreetInteractionActive(),
+            _appServices.AppearanceService.GetDiscreetModeDelay(), _discreetClock.Elapsed, overBar));
+        if (!_isDiscreetIdle && overBar && _deferredHoverPreview is { } showPreview)
+        {
+            _deferredHoverPreview = null;
+            showPreview();
+        }
     }
 
-    private bool IsDiscreetInteractionActive(POINT cursor)
-        => IsPointerNearDock(cursor) || IsPointerOverPreview()
+    private bool IsDiscreetInteractionActive()
+        => IsPointerOverPreview()
             || SettingsWindow.IsAnyOpen || _dockContextMenu?.IsOpen == true
-            || _isDragging || OwnedWindows.Any(w => w.IsVisible);
+            || _isDragging || _movingDock || OwnedWindows.Any(w => w.IsActive && w.IsVisible);
 
-    private bool IsPointerNearDock(POINT cursor)
+    private bool IsPointerOnDock(PixelPoint cursor)
     {
-        const int padding = 24;
-        if (_discreetWindowHandle != IntPtr.Zero && User32.GetWindowRect(_discreetWindowHandle, out var rect))
-            return cursor.X >= rect.Left - padding && cursor.X <= rect.Right + padding
-                && cursor.Y >= rect.Top - padding && cursor.Y <= rect.Bottom + padding;
-        double scale = RenderScaling > 0 ? RenderScaling : 1;
-        return cursor.X >= Position.X - padding && cursor.X <= Position.X + ClientSize.Width * scale + padding
-            && cursor.Y >= Position.Y - padding && cursor.Y <= Position.Y + ClientSize.Height * scale + padding;
+        // Convert physical screen pixels through the current DPI and animated bar transform.
+        // Its local bounds exclude the transparent window margin and the theme shadow.
+        var size = DockBar.Bounds.Size;
+        if (size.Width <= 0 || size.Height <= 0) return false;
+        double radius = Math.Clamp((double)(DockVm?.BorderRounding ?? 0), 0, Math.Min(size.Width, size.Height) / 2);
+        return new RoundedRect(new Rect(size), radius).ContainsExclusive(DockBar.PointToClient(cursor));
     }
 
     private void SetDiscreetIdle(bool idle)

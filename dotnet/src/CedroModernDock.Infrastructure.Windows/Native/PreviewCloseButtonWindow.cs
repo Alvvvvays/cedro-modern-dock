@@ -98,7 +98,7 @@ public sealed class PreviewCloseButtonWindow : IDisposable
     }
 
     /// <summary>Creates a hidden close button at the given screen position.</summary>
-    public PreviewCloseButtonWindow(int x, int y)
+    public PreviewCloseButtonWindow(int x, int y, IntPtr owner = default)
     {
         _x = x;
         _y = y;
@@ -106,7 +106,7 @@ public sealed class PreviewCloseButtonWindow : IDisposable
             (uint)(Win32Constants.WS_EX_TOOLWINDOW | Win32Constants.WS_EX_NOACTIVATE | Win32Constants.WS_EX_LAYERED),
             ClassName, "",
             (uint)Win32Constants.WS_POPUP,
-            x, y, Size, Size, IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
+            x, y, Size, Size, owner, IntPtr.Zero, _hInstance, IntPtr.Zero);
 
         if (_hwnd == IntPtr.Zero)
             throw new InvalidOperationException("Failed to create close button window");
@@ -135,7 +135,9 @@ public sealed class PreviewCloseButtonWindow : IDisposable
         lock (_fadeLock)
         {
             StopFade();
-            User32.ShowWindow(_hwnd, Win32Constants.SW_SHOW);
+            User32.SetWindowPos(_hwnd, Win32Constants.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32Constants.SWP_NOACTIVATE | Win32Constants.SWP_NOMOVE |
+                Win32Constants.SWP_NOSIZE | Win32Constants.SWP_SHOWWINDOW);
             if (_fadeValue >= AlphaMax)
                 return;
             _fadeIn = true;
@@ -176,6 +178,7 @@ public sealed class PreviewCloseButtonWindow : IDisposable
     {
         lock (_fadeLock)
         {
+            if (_disposed) return;
             double step = AlphaMax * (FadeTickMilliseconds / FadeMilliseconds);
             _fadeValue = _fadeIn
                 ? Math.Min(AlphaMax, _fadeValue + step)
