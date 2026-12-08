@@ -205,6 +205,7 @@ public partial class MainWindow : Window
             return;
         }
         if (_appServices == null) return;
+        bool sameAnchor = _previewAnchor == button;
         _previewAnchor = button;
 
         var appearance = _appServices.AppearanceService;
@@ -219,7 +220,7 @@ public partial class MainWindow : Window
         // Re-hovering the same item (e.g. after visiting the popup) must not
         // tear down and rebuild the live thumbnails: that races with the hide
         // debounce and can leave rows blank. Keep the already-shown popup.
-        if (_previewPopup.IsVisible && _previewPopup.MatchesSource(windows))
+        if (sameAnchor && _previewPopup.IsVisible && _previewPopup.MatchesSource(windows))
         {
             _previewPopup.CancelHide();
             return;
