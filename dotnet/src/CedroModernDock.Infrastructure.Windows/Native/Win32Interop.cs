@@ -39,6 +39,7 @@ public static class Win32Constants
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_NOTOPMOST = new(-2);
     public const uint GA_PARENT = 1;
+    public const uint WM_ENTERSIZEMOVE = 0x0231;
     public const uint WM_EXITSIZEMOVE = 0x0232;
 
     // SendMessageTimeout flags

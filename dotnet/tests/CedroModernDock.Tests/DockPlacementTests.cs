@@ -20,6 +20,8 @@ public class DockPlacementTests
 
         Assert.Equal(Primary, screen);
         Assert.Equal((1180d, 60d), placement.ResolvePosition(200, 300, screen));
+        placement.RememberLegacyScreen(Primary);
+        Assert.Null(dock.GetDock().MonitorPosition);
     }
 
     [Fact]
@@ -32,6 +34,8 @@ public class DockPlacementTests
 
         Assert.Equal(Left, screen);
         Assert.Equal((-1450d, 500d), placement.ResolvePosition(200, 300, screen));
+        placement.RememberLegacyScreen(Left);
+        Assert.Equal(new DockMonitorPosition(Left.Id, 470, 298), dock.GetDock().MonitorPosition);
     }
 
     [Fact]

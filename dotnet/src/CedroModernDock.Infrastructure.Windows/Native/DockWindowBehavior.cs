@@ -24,6 +24,7 @@ public sealed class DockWindowBehavior : IDisposable
     private bool _changingLayer;
 
     public IntPtr DesktopParent { get; private set; }
+    public event EventHandler? InteractiveMoveStarted;
     public event EventHandler? InteractiveMoveCompleted;
 
     public DockWindowBehavior(IntPtr hwnd, Action<string>? onStatus = null)
@@ -159,7 +160,9 @@ public sealed class DockWindowBehavior : IDisposable
         IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam,
         UIntPtr uIdSubclass, IntPtr dwRefData)
     {
-        if (uMsg == Win32Constants.WM_EXITSIZEMOVE)
+        if (uMsg == Win32Constants.WM_ENTERSIZEMOVE)
+            InteractiveMoveStarted?.Invoke(this, EventArgs.Empty);
+        else if (uMsg == Win32Constants.WM_EXITSIZEMOVE)
             InteractiveMoveCompleted?.Invoke(this, EventArgs.Empty);
 
         // 1. Block explicit minimize (SC_MINIMIZE) — covers normal "Minimize"

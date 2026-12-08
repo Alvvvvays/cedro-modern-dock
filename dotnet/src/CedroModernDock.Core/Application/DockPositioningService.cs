@@ -104,6 +104,18 @@ public class DockPositioningService
         return screens.Count == 0 ? null : screens[0];
     }
 
+    public void RememberLegacyScreen(DockScreen screen)
+    {
+        DockModel dock = _dockService.GetDock();
+        if (dock.PositioningMode != DockPositioningMode.DYNAMIC || dock.MonitorPosition is not null
+            || !screen.WorkArea.Contains(dock.DockPositionX, dock.DockPositionY))
+            return;
+
+        _dockService.SetDockPosition(dock.DockPositionX, dock.DockPositionY,
+            new DockMonitorPosition(screen.Id, (dock.DockPositionX - screen.WorkArea.MinX) / screen.Scale,
+                (dock.DockPositionY - screen.WorkArea.MinY) / screen.Scale));
+    }
+
     /// <summary>
     /// Computes the dock's screen position based on the current positioning mode.
     /// Returns (x, y) in device pixels.
