@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using CedroModernDock.Controls;
 using CedroModernDock.Core.Application;
@@ -116,6 +117,20 @@ public class DiscreetModeInteractionTests
             Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(size.Width / 2, -3))));
             Assert.False(fixture.HitsDock(bar.PointToScreen(new Point(-3, size.Height / 2))));
         }
+    }
+
+    [AvaloniaFact]
+    public void NativeResizeDuringDragKeepsBothDockAxesAutomatic()
+    {
+        using var fixture = new Fixture();
+        var window = fixture.Window;
+        var resize = typeof(Window).GetMethod("HandleResized", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var initialSize = window.ClientSize;
+
+        // Windows can deliver a size change with the User reason during a native move.
+        resize.Invoke(window, new object[] { initialSize + new Size(1, 1), WindowResizeReason.User });
+        resize.Invoke(window, new object[] { initialSize, WindowResizeReason.User });
+        Assert.Equal(SizeToContent.WidthAndHeight, window.SizeToContent);
     }
 
     private static void Pump(int milliseconds)

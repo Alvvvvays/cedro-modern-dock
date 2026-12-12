@@ -32,6 +32,15 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _previewHideDebounce = new() { Interval = TimeSpan.FromMilliseconds(80) };
     private readonly DispatcherTimer _previewCloseRefresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
+    static MainWindow()
+    {
+        // A native size change during a drag can make Avalonia disable auto-sizing.
+        // This non-resizable dock must always fit its content in both orientations.
+        SizeToContentProperty.OverrideMetadata<MainWindow>(
+            new StyledPropertyMetadata<SizeToContent>(SizeToContent.WidthAndHeight,
+                coerce: (_, _) => SizeToContent.WidthAndHeight));
+    }
+
     public MainWindow()
     {
         InitializeComponent();

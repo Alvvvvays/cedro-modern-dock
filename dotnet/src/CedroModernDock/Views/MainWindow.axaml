@@ -16,7 +16,6 @@
         ShowActivated="False"
         TransparencyLevelHint="Transparent"
         Background="Transparent"
-        SizeToContent="WidthAndHeight"
         PointerPressed="OnPointerPressed">
 
     <Design.DataContext>
